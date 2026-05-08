@@ -245,6 +245,10 @@ struct SurfaceFillParams
     float 			anchor_length     = 1000.f;
     float 			anchor_length_max = 1000.f;
     bool            connect_without_perimeters = false;
+    double          wallless_infill_move_penalty = 1.0;
+    double          wallless_infill_bridge_penalty = 0.7;
+    double          wallless_infill_extrusion_distance = 50.0;
+    double          wallless_infill_travel_distance = 100.0;
     float           connect_without_perimeters_max_length = 20.f;
 
     // width, height of extrusion, nozzle diameter, is bridge
@@ -293,6 +297,10 @@ struct SurfaceFillParams
 		RETURN_COMPARE_NON_EQUAL(anchor_length);
 		RETURN_COMPARE_NON_EQUAL(anchor_length_max);
 		RETURN_COMPARE_NON_EQUAL(connect_without_perimeters);
+		RETURN_COMPARE_NON_EQUAL(wallless_infill_move_penalty);
+		RETURN_COMPARE_NON_EQUAL(wallless_infill_bridge_penalty);
+		RETURN_COMPARE_NON_EQUAL(wallless_infill_extrusion_distance);
+		RETURN_COMPARE_NON_EQUAL(wallless_infill_travel_distance);
 		RETURN_COMPARE_NON_EQUAL(connect_without_perimeters_max_length);
 		RETURN_COMPARE_NON_EQUAL(flow.width());
 		RETURN_COMPARE_NON_EQUAL(flow.height());
@@ -326,6 +334,10 @@ struct SurfaceFillParams
 				this->anchor_length  	== rhs.anchor_length    &&
 				this->anchor_length_max == rhs.anchor_length_max &&
                 this->connect_without_perimeters == rhs.connect_without_perimeters &&
+                this->wallless_infill_move_penalty == rhs.wallless_infill_move_penalty &&
+                this->wallless_infill_bridge_penalty == rhs.wallless_infill_bridge_penalty &&
+                this->wallless_infill_extrusion_distance == rhs.wallless_infill_extrusion_distance &&
+                this->wallless_infill_travel_distance == rhs.wallless_infill_travel_distance &&
                 this->connect_without_perimeters_max_length == rhs.connect_without_perimeters_max_length &&
 				this->flow 				== rhs.flow 			&&
 				this->extrusion_role	== rhs.extrusion_role	&&
@@ -979,6 +991,10 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 						params.anchor_length_max = float(params.anchor_length_max * 0.01 * params.spacing);
 					params.anchor_length = std::min(params.anchor_length, params.anchor_length_max);
                     params.connect_without_perimeters = region_config.connect_infill_lines_without_perimeters;
+                    params.wallless_infill_move_penalty = region_config.wallless_infill_move_penalty;
+                    params.wallless_infill_bridge_penalty = region_config.wallless_infill_bridge_penalty;
+                    params.wallless_infill_extrusion_distance = region_config.wallless_infill_extrusion_distance;
+                    params.wallless_infill_travel_distance = region_config.wallless_infill_travel_distance;
                     params.connect_without_perimeters_max_length = 20.f;
 				}
 
@@ -1278,6 +1294,10 @@ void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive:
         params.anchor_length     = surface_fill.params.anchor_length;
 		params.anchor_length_max = surface_fill.params.anchor_length_max;
         params.connect_without_perimeters = surface_fill.params.connect_without_perimeters;
+        params.wallless_infill_move_penalty = surface_fill.params.wallless_infill_move_penalty;
+        params.wallless_infill_bridge_penalty = surface_fill.params.wallless_infill_bridge_penalty;
+        params.wallless_infill_extrusion_distance = surface_fill.params.wallless_infill_extrusion_distance;
+        params.wallless_infill_travel_distance = surface_fill.params.wallless_infill_travel_distance;
         params.connect_without_perimeters_max_length = surface_fill.params.connect_without_perimeters_max_length;
         // Bridge penalty: pass lower layer slices when in wallless mode.
         if (params.connect_without_perimeters) {

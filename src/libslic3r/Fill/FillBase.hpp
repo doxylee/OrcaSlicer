@@ -61,6 +61,10 @@ struct FillParams
     float       anchor_length_max   { 1000.f };
     // Prefer direct straight connectors for sparse infill even if there are no perimeters.
     bool        connect_without_perimeters { false };
+    double      wallless_infill_move_penalty { 1.0 };
+    double      wallless_infill_bridge_penalty { 0.7 };
+    double      wallless_infill_extrusion_distance { 50.0 };
+    double      wallless_infill_travel_distance { 100.0 };
     // Maximum straight connector length in mm for wall-less continuous infill.
     float       connect_without_perimeters_max_length { 20.f };
 

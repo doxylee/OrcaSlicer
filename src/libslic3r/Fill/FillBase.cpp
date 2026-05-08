@@ -1416,8 +1416,8 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                         size_t ra = bt_find(st.uf, e.pi_a);
                         size_t rb = bt_find(st.uf, e.pi_b);
                         bool merges = (ra != rb);
-                        double delta = e.mm / 50.0;
-                        if (merges) delta -= (1.0 - e.mm / 100.0);  // save travel
+                        double delta = e.mm / params.wallless_infill_extrusion_distance;
+                        if (merges) delta -= (params.wallless_infill_move_penalty - e.mm / params.wallless_infill_travel_distance);  // save travel
 
                         // Bridge penalty: count how many unsupported spans the
                         // connector crosses (lower layer has no material there).
@@ -1439,7 +1439,7 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                                 if (!inside && prev_inside) ++bridge_count; // entering a gap
                                 prev_inside = inside;
                             }
-                            delta += bridge_count * 0.7;
+                            delta += bridge_count * params.wallless_infill_bridge_penalty;
                         }
 
                         st.ep_used[e.ka] = true;

@@ -627,6 +627,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         // The continuous-connection mode is meaningful only for line-based sparse infill families except the explicit line pattern.
         bool supports_wallless_connect = have_multiline_infill_pattern && pattern != ipLine;
         toggle_field("connect_infill_lines_without_perimeters", supports_wallless_connect);
+
+        bool is_wallless = supports_wallless_connect && config->opt_bool("connect_infill_lines_without_perimeters");
+        for (auto el : { "wallless_infill_move_penalty", "wallless_infill_bridge_penalty", "wallless_infill_extrusion_distance", "wallless_infill_travel_distance" })
+            toggle_line(el, is_wallless);
     }
 
     //cross zag

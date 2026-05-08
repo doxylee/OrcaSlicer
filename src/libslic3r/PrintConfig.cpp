@@ -3002,6 +3002,40 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("wallless_infill_move_penalty", coFloat);
+    def->label = L("Wall-less move penalty");
+    def->category = L("Strength");
+    def->tooltip = L("Penalty for each travel move added to the path. Increasing this makes the algorithm try harder to merge paths.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.0));
+
+    def = this->add("wallless_infill_bridge_penalty", coFloat);
+    def->label = L("Wall-less bridge penalty");
+    def->category = L("Strength");
+    def->tooltip = L("Penalty for each unsupported bridge segment crossed. Increasing this makes the algorithm avoid crossing un-supported gaps.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.7));
+
+    def = this->add("wallless_infill_extrusion_distance", coFloat);
+    def->label = L("Wall-less extrusion distance");
+    def->category = L("Strength");
+    def->tooltip = L("Reference distance for extrusion cost. Extruding this many millimeters adds 1.0 to the path penalty.");
+    def->sidetext = L("mm");
+    def->min = 0.001;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(50.0));
+
+    def = this->add("wallless_infill_travel_distance", coFloat);
+    def->label = L("Wall-less travel distance");
+    def->category = L("Strength");
+    def->tooltip = L("Reference distance for travel cost. Traveling this many millimeters adds 1.0 to the path penalty.");
+    def->sidetext = L("mm");
+    def->min = 0.001;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(100.0));
+
     def = this->add("inner_wall_acceleration", coFloat);
     def->label = L("Inner wall");
     def->category = L("Speed");
