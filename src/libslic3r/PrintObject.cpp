@@ -677,18 +677,39 @@ void PrintObject::infill()
         const auto& adaptive_fill_octree = this->m_adaptive_fill_octrees.first;
         const auto& support_fill_octree = this->m_adaptive_fill_octrees.second;
 
-        BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - start";
-        tbb::parallel_for(
-            tbb::blocked_range<size_t>(0, m_layers.size()),
-            [this, &adaptive_fill_octree = adaptive_fill_octree, &support_fill_octree = support_fill_octree](const tbb::blocked_range<size_t>& range) {
-                for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
-                    m_print->throw_if_canceled();
-                    m_layers[layer_idx]->make_fills(adaptive_fill_octree.get(), support_fill_octree.get(), this->m_lightning_generator.get());
-                }
+        // Check if any region uses wallless infill connections.
+        // If so, layers must be processed sequentially (bottom→top) so that
+        // each layer can reference the previous layer's connector positions
+        // for bridge penalty evaluation.
+        bool needs_sequential_fill = false;
+        for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id) {
+            if (this->printing_region(region_id).config().connect_infill_lines_without_perimeters) {
+                needs_sequential_fill = true;
+                break;
             }
-        );
+        }
+
+        if (needs_sequential_fill) {
+            BOOST_LOG_TRIVIAL(debug) << "Filling layers sequentially (wallless infill active) - start";
+            for (size_t layer_idx = 0; layer_idx < m_layers.size(); ++layer_idx) {
+                m_print->throw_if_canceled();
+                m_layers[layer_idx]->make_fills(adaptive_fill_octree.get(), support_fill_octree.get(), this->m_lightning_generator.get());
+            }
+            BOOST_LOG_TRIVIAL(debug) << "Filling layers sequentially (wallless infill active) - end";
+        } else {
+            BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - start";
+            tbb::parallel_for(
+                tbb::blocked_range<size_t>(0, m_layers.size()),
+                [this, &adaptive_fill_octree = adaptive_fill_octree, &support_fill_octree = support_fill_octree](const tbb::blocked_range<size_t>& range) {
+                    for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+                        m_print->throw_if_canceled();
+                        m_layers[layer_idx]->make_fills(adaptive_fill_octree.get(), support_fill_octree.get(), this->m_lightning_generator.get());
+                    }
+                }
+            );
+            BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - end";
+        }
         m_print->throw_if_canceled();
-        BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - end";
         /*  we could free memory now, but this would make this step not idempotent
         ### $_->fill_surfaces->clear for map @{$_->regions}, @{$object->layers};
         */

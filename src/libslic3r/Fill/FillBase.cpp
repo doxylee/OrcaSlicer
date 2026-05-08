@@ -1419,27 +1419,52 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                         double delta = e.mm / params.wallless_infill_extrusion_distance;
                         if (merges) delta -= (params.wallless_infill_move_penalty - e.mm / params.wallless_infill_travel_distance);  // save travel
 
-                        // Bridge penalty: count how many unsupported spans the
-                        // connector crosses (lower layer has no material there).
-                        if (params.lower_layer_slices && !params.lower_layer_slices->empty() && e.mm > 0.5) {
+                        // Bridge penalty: check if this connector is supported by
+                        // a connector from the layer below.  A connector is
+                        // "supported" when the previous layer has a connector
+                        // whose midpoint is within spacing distance of this
+                        // connector's midpoint.  No nearby connector → bridge.
+                        if (params.lower_layer_wallless_connectors &&
+                            !params.lower_layer_wallless_connectors->empty() && e.mm > 0.5) {
                             const EpInfo &ea = all_eps[e.ep_a];
                             const EpInfo &eb = all_eps[e.ep_b];
-                            int n_samples = std::max(2, (int)std::ceil(e.mm));
-                            bool prev_inside = true;
-                            int bridge_count = 0;
-                            for (int s = 0; s <= n_samples; ++s) {
-                                double t = (double)s / n_samples;
-                                Point sample{
-                                    coord_t(ea.point.x() + t * (eb.point.x() - ea.point.x())),
-                                    coord_t(ea.point.y() + t * (eb.point.y() - ea.point.y()))
+                            Point mid{
+                                coord_t((ea.point.x() + eb.point.x()) / 2),
+                                coord_t((ea.point.y() + eb.point.y()) / 2)
+                            };
+                            // Check if any lower-layer connector is close to this one.
+                            const coord_t threshold = scale_(2.0);  // 2mm proximity
+                            const coord_t threshold_sq = threshold * threshold;
+                            bool supported = false;
+                            for (const Polyline &lc : *params.lower_layer_wallless_connectors) {
+                                if (lc.size() < 2) continue;
+                                Point lmid{
+                                    coord_t((lc.points.front().x() + lc.points.back().x()) / 2),
+                                    coord_t((lc.points.front().y() + lc.points.back().y()) / 2)
                                 };
-                                bool inside = false;
-                                for (const ExPolygon &exp : *params.lower_layer_slices)
-                                    if (exp.contains(sample)) { inside = true; break; }
-                                if (!inside && prev_inside) ++bridge_count; // entering a gap
-                                prev_inside = inside;
+                                if ((mid - lmid).cast<int64_t>().squaredNorm() < threshold_sq) {
+                                    supported = true;
+                                    break;
+                                }
                             }
-                            delta += bridge_count * params.wallless_infill_bridge_penalty;
+                            if (!supported) {
+                                BOOST_LOG_TRIVIAL(debug) << "[wallless-bridge] edge " << ei
+                                    << " len=" << e.mm << "mm -> NOT SUPPORTED (penalty applied)";
+                                delta += params.wallless_infill_bridge_penalty;
+                            } else {
+                                BOOST_LOG_TRIVIAL(debug) << "[wallless-bridge] edge " << ei
+                                    << " len=" << e.mm << "mm -> SUPPORTED";
+                            }
+                        } else if (e.mm > 0.5) {
+                            // Log once per contour set that bridge detection is inactive
+                            static bool logged_no_lower = false;
+                            if (!logged_no_lower) {
+                                BOOST_LOG_TRIVIAL(debug) << "[wallless-bridge] lower_layer_wallless_connectors="
+                                    << (params.lower_layer_wallless_connectors ? "non-null" : "NULL")
+                                    << " empty=" << (params.lower_layer_wallless_connectors ? (params.lower_layer_wallless_connectors->empty() ? "yes" : "no") : "N/A")
+                                    << " -> bridge check SKIPPED";
+                                logged_no_lower = true;
+                            }
                         }
 
                         st.ep_used[e.ka] = true;
@@ -1481,8 +1506,8 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                 if (!adj[e0.ka] && !adj[e0.kb]) {
                     size_t ra = uf_find(e0.pi_a), rb = uf_find(e0.pi_b);
                     bool merges = (ra != rb);
-                    double delta = e0.mm / 50.0;
-                    if (merges) delta -= (1.0 - e0.mm / 100.0);
+                    double delta = e0.mm / params.wallless_infill_extrusion_distance;
+                    if (merges) delta -= (params.wallless_infill_move_penalty - e0.mm / params.wallless_infill_travel_distance);
                     // Only bother if taking edge 0 could help
                     if (delta < 0.0 || merges) {
                         BtState st = make_state();
@@ -1507,6 +1532,14 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                 uf_union(e.pi_a, e.pi_b);
                 ++total_connections;
                 ++contour_conn;
+                // Store this connector segment for the next layer's bridge detection.
+                if (params.wallless_connectors_out) {
+                    const EpInfo &ea = all_eps[e.ep_a];
+                    const EpInfo &eb = all_eps[e.ep_b];
+                    Polyline seg;
+                    seg.points = { ea.point, eb.point };
+                    params.wallless_connectors_out->emplace_back(std::move(seg));
+                }
             }
 
             BOOST_LOG_TRIVIAL(info) << "  contour " << ci << ": "

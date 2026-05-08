@@ -160,6 +160,10 @@ public:
     // BBS
     ExPolygons              loverhangs;
     BoundingBox             loverhangs_bbox;
+
+    // Wall-less infill: connector line segments selected by the backtracking
+    // algorithm. Stored so the next layer's bridge penalty can reference them.
+    Polylines               wallless_connectors;
     size_t                  region_count() const { return m_regions.size(); }
     const LayerRegion*      get_region(int idx) const { return m_regions[idx]; }
     LayerRegion*            get_region(int idx) { return m_regions[idx]; }

@@ -112,10 +112,12 @@ struct FillParams
     float           infill_lock_depth{0.0};
     float           skin_infill_depth{0.0};
 
-    // Wallless mode: pointer to lower layer lslices for bridge penalty.
-    // Null if no lower layer exists or not in wallless mode.
-    // Raw pointer to preserve TriviallyCopyable constraint.
-    const ExPolygons* lower_layer_slices { nullptr };
+    // Wallless mode: previous layer's connector line segments for bridge
+    // penalty evaluation. Null when no lower layer or not in wallless mode.
+    const Polylines* lower_layer_wallless_connectors { nullptr };
+    // Wallless mode: output — append selected connector segments here so
+    // the next layer can reference them for bridge detection.
+    Polylines* wallless_connectors_out { nullptr };
 };
 
 class Fill

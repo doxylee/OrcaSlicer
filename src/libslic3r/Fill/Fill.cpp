@@ -995,6 +995,11 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     params.wallless_infill_bridge_penalty = region_config.wallless_infill_bridge_penalty;
                     params.wallless_infill_extrusion_distance = region_config.wallless_infill_extrusion_distance;
                     params.wallless_infill_travel_distance = region_config.wallless_infill_travel_distance;
+                    BOOST_LOG_TRIVIAL(info) << "[wallless-region-cfg] bridge_penalty from region_config="
+                        << region_config.wallless_infill_bridge_penalty.value
+                        << " move_penalty=" << region_config.wallless_infill_move_penalty.value
+                        << " extrusion_dist=" << region_config.wallless_infill_extrusion_distance.value
+                        << " travel_dist=" << region_config.wallless_infill_travel_distance.value;
                     params.connect_without_perimeters_max_length = 20.f;
 				}
 
@@ -1299,10 +1304,19 @@ void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive:
         params.wallless_infill_extrusion_distance = surface_fill.params.wallless_infill_extrusion_distance;
         params.wallless_infill_travel_distance = surface_fill.params.wallless_infill_travel_distance;
         params.connect_without_perimeters_max_length = surface_fill.params.connect_without_perimeters_max_length;
-        // Bridge penalty: pass lower layer slices when in wallless mode.
+        // Wallless bridge penalty: wire connector I/O pointers.
         if (params.connect_without_perimeters) {
-            const Layer *lower = layerm->layer()->lower_layer;
-            params.lower_layer_slices = (lower && !lower->lslices.empty()) ? &lower->lslices : nullptr;
+            Layer *this_layer = layerm->layer();
+            const Layer *lower = this_layer->lower_layer;
+            params.lower_layer_wallless_connectors =
+                (lower && !lower->wallless_connectors.empty()) ? &lower->wallless_connectors : nullptr;
+            params.wallless_connectors_out = &this_layer->wallless_connectors;
+            BOOST_LOG_TRIVIAL(debug) << "[wallless-cfg] layer=" << this_layer->id()
+                << " move_penalty=" << params.wallless_infill_move_penalty
+                << " bridge_penalty=" << params.wallless_infill_bridge_penalty
+                << " extrusion_dist=" << params.wallless_infill_extrusion_distance
+                << " travel_dist=" << params.wallless_infill_travel_distance
+                << " lower_connectors=" << (params.lower_layer_wallless_connectors ? params.lower_layer_wallless_connectors->size() : 0);
         }
 		params.resolution        = resolution;
         params.use_arachne       = surface_fill.params.pattern == ipConcentric || surface_fill.params.pattern == ipConcentricInternal;
