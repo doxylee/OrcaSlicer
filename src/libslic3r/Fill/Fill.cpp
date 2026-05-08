@@ -1279,6 +1279,11 @@ void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive:
 		params.anchor_length_max = surface_fill.params.anchor_length_max;
         params.connect_without_perimeters = surface_fill.params.connect_without_perimeters;
         params.connect_without_perimeters_max_length = surface_fill.params.connect_without_perimeters_max_length;
+        // Bridge penalty: pass lower layer slices when in wallless mode.
+        if (params.connect_without_perimeters) {
+            const Layer *lower = layerm->layer()->lower_layer;
+            params.lower_layer_slices = (lower && !lower->lslices.empty()) ? &lower->lslices : nullptr;
+        }
 		params.resolution        = resolution;
         params.use_arachne       = surface_fill.params.pattern == ipConcentric || surface_fill.params.pattern == ipConcentricInternal;
         params.layer_height      = layerm->layer()->height;

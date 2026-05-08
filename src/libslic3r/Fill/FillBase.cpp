@@ -1419,6 +1419,29 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                         double delta = e.mm / 50.0;
                         if (merges) delta -= (1.0 - e.mm / 100.0);  // save travel
 
+                        // Bridge penalty: count how many unsupported spans the
+                        // connector crosses (lower layer has no material there).
+                        if (params.lower_layer_slices && !params.lower_layer_slices->empty() && e.mm > 0.5) {
+                            const EpInfo &ea = all_eps[e.ep_a];
+                            const EpInfo &eb = all_eps[e.ep_b];
+                            int n_samples = std::max(2, (int)std::ceil(e.mm));
+                            bool prev_inside = true;
+                            int bridge_count = 0;
+                            for (int s = 0; s <= n_samples; ++s) {
+                                double t = (double)s / n_samples;
+                                Point sample{
+                                    coord_t(ea.point.x() + t * (eb.point.x() - ea.point.x())),
+                                    coord_t(ea.point.y() + t * (eb.point.y() - ea.point.y()))
+                                };
+                                bool inside = false;
+                                for (const ExPolygon &exp : *params.lower_layer_slices)
+                                    if (exp.contains(sample)) { inside = true; break; }
+                                if (!inside && prev_inside) ++bridge_count; // entering a gap
+                                prev_inside = inside;
+                            }
+                            delta += bridge_count * 0.7;
+                        }
+
                         st.ep_used[e.ka] = true;
                         st.ep_used[e.kb] = true;
                         size_t old_uf_ra = st.uf[ra];
