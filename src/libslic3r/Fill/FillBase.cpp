@@ -1353,6 +1353,7 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                 size_t pi_a, pi_b;      // polyline indices
                 size_t ka, kb;          // ep_keys
                 double mm;              // connector length in mm
+                double static_penalty;  // precomputed bridge penalty
             };
             std::vector<Edge> edges;
             edges.reserve(N);
@@ -1362,14 +1363,72 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                 const EpInfo &eb = all_eps[idx[j]];
                 if (ea.polyline_idx == eb.polyline_idx) continue; // self-loop
                 double mm = unscale<double>((ea.point - eb.point).cast<double>().norm());
-                if (mm > 100.0) continue;  // too long
+                // Dynamic threshold: break-even point where extrusion cost = travel cost
+                // delta = mm/ext_dist - (move_penalty - mm/travel_dist)
+                // If delta > 0, the edge is mathematically worse than doing a travel move.
+                double max_mm = params.wallless_infill_move_penalty / 
+                                (1.0 / params.wallless_infill_extrusion_distance + 1.0 / params.wallless_infill_travel_distance);
+                
+                if (mm > max_mm) continue;  // mathematically cannot save cost
+
+                double static_penalty = 0.0;
+                // Bridge penalty: check if this connector is supported by
+                // a connector from the layer below.
+                if (params.lower_layer_wallless_connectors &&
+                    !params.lower_layer_wallless_connectors->empty() && mm > 0.5) {
+                    Point mid{
+                        coord_t((ea.point.x() + eb.point.x()) / 2),
+                        coord_t((ea.point.y() + eb.point.y()) / 2)
+                    };
+                    const coord_t threshold = scale_(2.0);  // 2mm proximity
+                    const coord_t threshold_sq = threshold * threshold;
+                    bool supported = false;
+                    for (const Polyline &lc : *params.lower_layer_wallless_connectors) {
+                        if (lc.size() < 2) continue;
+                        Point lmid{
+                            coord_t((lc.points.front().x() + lc.points.back().x()) / 2),
+                            coord_t((lc.points.front().y() + lc.points.back().y()) / 2)
+                        };
+                        if ((mid - lmid).cast<int64_t>().squaredNorm() < threshold_sq) {
+                            supported = true;
+                            break;
+                        }
+                    }
+                    if (!supported) {
+                        static_penalty += params.wallless_infill_bridge_penalty;
+                    }
+                } else if (mm > 0.5) {
+                    static bool logged_no_lower = false;
+                    if (!logged_no_lower) {
+                        BOOST_LOG_TRIVIAL(debug) << "[wallless-bridge] lower_layer_wallless_connectors="
+                            << (params.lower_layer_wallless_connectors ? "non-null" : "NULL")
+                            << " empty=" << (params.lower_layer_wallless_connectors ? (params.lower_layer_wallless_connectors->empty() ? "yes" : "no") : "N/A")
+                            << " -> bridge check SKIPPED";
+                        logged_no_lower = true;
+                    }
+                }
+
                 edges.push_back({idx[i], idx[j],
                                  ea.polyline_idx, eb.polyline_idx,
-                                 ep_key(ea), ep_key(eb), mm});
+                                 ep_key(ea), ep_key(eb), mm, static_penalty});
             }
 
             size_t M = edges.size();
             if (M == 0) continue;
+
+            // Pre-calculate the next independent edge index for each edge
+            // Since edges with mm > 100.0 are skipped, edges[i+1] might NOT
+            // share a vertex with edges[i]. We must find the first j > i
+            // that is fully vertex-disjoint.
+            std::vector<size_t> next_independent(M, M);
+            for (size_t i = 0; i < M; ++i) {
+                size_t j = i + 1;
+                while (j < M && (edges[j].ka == edges[i].ka || edges[j].kb == edges[i].ka ||
+                                 edges[j].ka == edges[i].kb || edges[j].kb == edges[i].kb)) {
+                    j++;
+                }
+                next_independent[i] = j;
+            }
 
             // Backtracking state (per recursive call)
             struct BtState {
@@ -1402,9 +1461,10 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                         }
                         return;
                     }
-                    // Pruning: if even taking all remaining edges perfectly
-                    // can't beat best_cost, abort. Each edge saves at most 1 move.
-                    double bound = st.cost - (double)((end - ei + 1) / 2);
+                    // Pruning: if even taking all remaining independent edges perfectly
+                    // can't beat best_cost, abort. Each edge saves at most move_penalty.
+                    double max_savings_per_edge = params.wallless_infill_move_penalty;
+                    double bound = st.cost - max_savings_per_edge * (double)((end - ei + 1) / 2);
                     if (bound >= best_cost) return;
 
                     // Option A: skip edge ei
@@ -1419,53 +1479,7 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                         double delta = e.mm / params.wallless_infill_extrusion_distance;
                         if (merges) delta -= (params.wallless_infill_move_penalty - e.mm / params.wallless_infill_travel_distance);  // save travel
 
-                        // Bridge penalty: check if this connector is supported by
-                        // a connector from the layer below.  A connector is
-                        // "supported" when the previous layer has a connector
-                        // whose midpoint is within spacing distance of this
-                        // connector's midpoint.  No nearby connector → bridge.
-                        if (params.lower_layer_wallless_connectors &&
-                            !params.lower_layer_wallless_connectors->empty() && e.mm > 0.5) {
-                            const EpInfo &ea = all_eps[e.ep_a];
-                            const EpInfo &eb = all_eps[e.ep_b];
-                            Point mid{
-                                coord_t((ea.point.x() + eb.point.x()) / 2),
-                                coord_t((ea.point.y() + eb.point.y()) / 2)
-                            };
-                            // Check if any lower-layer connector is close to this one.
-                            const coord_t threshold = scale_(2.0);  // 2mm proximity
-                            const coord_t threshold_sq = threshold * threshold;
-                            bool supported = false;
-                            for (const Polyline &lc : *params.lower_layer_wallless_connectors) {
-                                if (lc.size() < 2) continue;
-                                Point lmid{
-                                    coord_t((lc.points.front().x() + lc.points.back().x()) / 2),
-                                    coord_t((lc.points.front().y() + lc.points.back().y()) / 2)
-                                };
-                                if ((mid - lmid).cast<int64_t>().squaredNorm() < threshold_sq) {
-                                    supported = true;
-                                    break;
-                                }
-                            }
-                            if (!supported) {
-                                BOOST_LOG_TRIVIAL(debug) << "[wallless-bridge] edge " << ei
-                                    << " len=" << e.mm << "mm -> NOT SUPPORTED (penalty applied)";
-                                delta += params.wallless_infill_bridge_penalty;
-                            } else {
-                                BOOST_LOG_TRIVIAL(debug) << "[wallless-bridge] edge " << ei
-                                    << " len=" << e.mm << "mm -> SUPPORTED";
-                            }
-                        } else if (e.mm > 0.5) {
-                            // Log once per contour set that bridge detection is inactive
-                            static bool logged_no_lower = false;
-                            if (!logged_no_lower) {
-                                BOOST_LOG_TRIVIAL(debug) << "[wallless-bridge] lower_layer_wallless_connectors="
-                                    << (params.lower_layer_wallless_connectors ? "non-null" : "NULL")
-                                    << " empty=" << (params.lower_layer_wallless_connectors ? (params.lower_layer_wallless_connectors->empty() ? "yes" : "no") : "N/A")
-                                    << " -> bridge check SKIPPED";
-                                logged_no_lower = true;
-                            }
-                        }
+                        delta += e.static_penalty;
 
                         st.ep_used[e.ka] = true;
                         st.ep_used[e.kb] = true;
@@ -1474,8 +1488,8 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                         st.cost += delta;
                         st.selected.push_back(ei);
 
-                        // Adjacent edges share vertex → must skip ei+1
-                        solve(ei + 2, end, st);
+                        // Proceed to the next vertex-disjoint edge
+                        solve(next_independent[ei], end, st);
 
                         st.selected.pop_back();
                         st.cost -= delta;
@@ -1508,6 +1522,7 @@ void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_
                     bool merges = (ra != rb);
                     double delta = e0.mm / params.wallless_infill_extrusion_distance;
                     if (merges) delta -= (params.wallless_infill_move_penalty - e0.mm / params.wallless_infill_travel_distance);
+                    delta += e0.static_penalty;
                     // Only bother if taking edge 0 could help
                     if (delta < 0.0 || merges) {
                         BtState st = make_state();
