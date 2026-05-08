@@ -595,7 +595,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     bool have_infill = config->option<ConfigOptionPercent>("sparse_infill_density")->value > 0;
     // sparse_infill_filament uses the same logic as in Print::extruders()
     for (auto el : { "sparse_infill_pattern", "infill_combination", "fill_multiline","infill_direction",
-        "minimum_sparse_infill_area", "sparse_infill_filament", "infill_anchor", "infill_anchor_max","infill_shift_step","sparse_infill_rotate_template","symmetric_infill_y_axis"})
+        "minimum_sparse_infill_area", "sparse_infill_filament", "infill_anchor", "infill_anchor_max", "connect_infill_lines_without_perimeters","infill_shift_step","sparse_infill_rotate_template","symmetric_infill_y_axis"})
         toggle_line(el, have_infill);
 
     bool have_combined_infill = config->opt_bool("infill_combination") && have_infill;
@@ -623,6 +623,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
         // Only allow configuration of open anchors if the anchoring is enabled.
         bool has_infill_anchors = infill_anchor && config->option<ConfigOptionFloatOrPercent>("infill_anchor_max")->value > 0;
         toggle_field("infill_anchor", has_infill_anchors);
+
+        // The continuous-connection mode is meaningful only for line-based sparse infill families except the explicit line pattern.
+        bool supports_wallless_connect = have_multiline_infill_pattern && pattern != ipLine;
+        toggle_field("connect_infill_lines_without_perimeters", supports_wallless_connect);
     }
 
     //cross zag

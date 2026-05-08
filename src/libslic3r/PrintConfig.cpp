@@ -2994,6 +2994,14 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(20, false));
 
+    def = this->add("connect_infill_lines_without_perimeters", coBool);
+    def->label = L("Connect infill lines without perimeters");
+    def->category = L("Strength");
+    def->tooltip = L("Prefer continuous extrusion for sparse infill by connecting nearby infill endpoints directly instead of relying on perimeter-following anchors. "
+                     "Useful for wall-less prints with flexible materials where travel moves cause stringing.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("inner_wall_acceleration", coFloat);
     def->label = L("Inner wall");
     def->category = L("Speed");

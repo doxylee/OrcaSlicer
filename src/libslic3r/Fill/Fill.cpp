@@ -244,6 +244,8 @@ struct SurfaceFillParams
     // 1000mm is roughly the maximum length line that fits into a 32bit coord_t.
     float 			anchor_length     = 1000.f;
     float 			anchor_length_max = 1000.f;
+    bool            connect_without_perimeters = false;
+    float           connect_without_perimeters_max_length = 20.f;
 
     // width, height of extrusion, nozzle diameter, is bridge
     // For the output, for fill generator.
@@ -290,6 +292,8 @@ struct SurfaceFillParams
 //		RETURN_COMPARE_NON_EQUAL_TYPED(unsigned, dont_adjust);
 		RETURN_COMPARE_NON_EQUAL(anchor_length);
 		RETURN_COMPARE_NON_EQUAL(anchor_length_max);
+		RETURN_COMPARE_NON_EQUAL(connect_without_perimeters);
+		RETURN_COMPARE_NON_EQUAL(connect_without_perimeters_max_length);
 		RETURN_COMPARE_NON_EQUAL(flow.width());
 		RETURN_COMPARE_NON_EQUAL(flow.height());
 		RETURN_COMPARE_NON_EQUAL(flow.nozzle_diameter());
@@ -321,6 +325,8 @@ struct SurfaceFillParams
 //				this->dont_adjust   	== rhs.dont_adjust 		&&
 				this->anchor_length  	== rhs.anchor_length    &&
 				this->anchor_length_max == rhs.anchor_length_max &&
+                this->connect_without_perimeters == rhs.connect_without_perimeters &&
+                this->connect_without_perimeters_max_length == rhs.connect_without_perimeters_max_length &&
 				this->flow 				== rhs.flow 			&&
 				this->extrusion_role	== rhs.extrusion_role	&&
 				this->sparse_infill_speed	== rhs.sparse_infill_speed &&
@@ -958,6 +964,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		            // Don't limit anchor length for solid or bridging infill.
 		            params.anchor_length = 1000.f;
 					params.anchor_length_max = 1000.f;
+                    params.connect_without_perimeters = false;
+                    params.connect_without_perimeters_max_length = 20.f;
 		        } else {
 					// Internal infill. Calculating infill line spacing independent of the current layer height and 1st layer status,
 					// so that internall infill will be aligned over all layers of the current region.
@@ -970,6 +978,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 					if (region_config.infill_anchor_max.percent)
 						params.anchor_length_max = float(params.anchor_length_max * 0.01 * params.spacing);
 					params.anchor_length = std::min(params.anchor_length, params.anchor_length_max);
+                    params.connect_without_perimeters = region_config.connect_infill_lines_without_perimeters;
+                    params.connect_without_perimeters_max_length = 20.f;
 				}
 
 				//get locked region param
@@ -1267,6 +1277,8 @@ void Layer::make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive:
 		params.dont_adjust		 = false; //  surface_fill.params.dont_adjust;
         params.anchor_length     = surface_fill.params.anchor_length;
 		params.anchor_length_max = surface_fill.params.anchor_length_max;
+        params.connect_without_perimeters = surface_fill.params.connect_without_perimeters;
+        params.connect_without_perimeters_max_length = surface_fill.params.connect_without_perimeters_max_length;
 		params.resolution        = resolution;
         params.use_arachne       = surface_fill.params.pattern == ipConcentric || surface_fill.params.pattern == ipConcentricInternal;
         params.layer_height      = layerm->layer()->height;

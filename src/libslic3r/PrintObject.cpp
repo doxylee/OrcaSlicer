@@ -1286,6 +1286,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "external_fill_link_max_length"
             || opt_key == "infill_anchor"
             || opt_key == "infill_anchor_max"
+            || opt_key == "connect_infill_lines_without_perimeters"
             || opt_key == "top_surface_line_width"
             || opt_key == "top_surface_density"
             || opt_key == "bottom_surface_density"

@@ -1164,6 +1164,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,                bottom_solid_infill_flow_ratio))
     ((ConfigOptionFloatOrPercent,       infill_anchor))
     ((ConfigOptionFloatOrPercent,       infill_anchor_max))
+    ((ConfigOptionBool,                 connect_infill_lines_without_perimeters))
 
     // Orca
     ((ConfigOptionBool,                 make_overhang_printable))

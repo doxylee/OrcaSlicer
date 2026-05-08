@@ -127,6 +127,7 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"infill_overhang_angle", "", 1},
        {"infill_anchor", "", 1},
        {"infill_anchor_max", "", 1},
+       {"connect_infill_lines_without_perimeters", "", 1},
        {"top_surface_pattern", "", 1},
        {"bottom_surface_pattern", "", 1},
        {"internal_solid_infill_pattern", "", 1},

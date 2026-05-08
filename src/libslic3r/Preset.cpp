@@ -1214,6 +1214,7 @@ static std::vector<std::string> s_Preset_print_options{
     "slow_down_layers",
     "infill_anchor",
     "infill_anchor_max",
+    "connect_infill_lines_without_perimeters",
     "initial_layer_min_bead_width",
     "make_overhang_printable",
     "make_overhang_printable_angle",

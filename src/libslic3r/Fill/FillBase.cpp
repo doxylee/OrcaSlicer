@@ -1243,6 +1243,330 @@ void mark_boundary_segments_touching_infill(
 void Fill::connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary_src, Polylines &polylines_out, const double spacing, const FillParams &params)
 {
 	assert(! boundary_src.contour.points.empty());
+
+    if (params.connect_without_perimeters) {
+        // === Wallless infill connector: backtracking optimal matching ===
+        // Cost function: move_count + move_distance/100mm + extrusion_distance/50mm
+        // Only connects adjacent endpoints on the boundary contour (no skipping).
+        // Each endpoint may participate in at most one connection.
+        // Finds optimal independent edge set via backtracking (N≤30, fast).
+        BOOST_LOG_TRIVIAL(info) << "connect_infill_wallless rev4 active";
+
+        std::vector<Polyline> lines;
+        lines.reserve(infill_ordered.size());
+        for (Polyline &pl : infill_ordered)
+            if (!pl.empty())
+                lines.emplace_back(std::move(pl));
+        if (lines.empty())
+            return;
+        const size_t n = lines.size();
+
+        // --- Step 1: Project endpoints onto boundary contours ---
+        auto polygons_src = reserve_vector<const Polygon*>(boundary_src.holes.size() + 1);
+        polygons_src.emplace_back(&boundary_src.contour);
+        for (const Polygon &polygon : boundary_src.holes)
+            polygons_src.emplace_back(&polygon);
+        BoundingBox bbox = get_extents(boundary_src.contour);
+
+        EdgeGrid::Grid grid;
+        grid.set_bbox(bbox.inflated(scale_(1.)));
+        grid.create(polygons_src, coord_t(scale_(10.)));
+
+        // Cumulative arc-length parameterization per contour
+        std::vector<std::vector<double>> contour_params(polygons_src.size());
+        for (size_t ci = 0; ci < polygons_src.size(); ++ci) {
+            const Points &pts = polygons_src[ci]->points;
+            auto &prm = contour_params[ci];
+            prm.resize(pts.size() + 1, 0.);
+            for (size_t i = 1; i < pts.size(); ++i)
+                prm[i] = prm[i-1] + (pts[i].cast<double>() - pts[i-1].cast<double>()).norm();
+            prm.back() = prm[pts.size()-1] +
+                (pts.back().cast<double>() - pts.front().cast<double>()).norm();
+        }
+
+        struct EpInfo {
+            size_t polyline_idx;
+            bool   is_back;
+            size_t contour_idx;
+            double param;
+            Point  point;
+        };
+
+        const coord_t search_radius = coord_t(scale_(0.5));
+        std::vector<EpInfo> all_eps;
+        all_eps.reserve(n * 2);
+        for (size_t pi = 0; pi < n; ++pi) {
+            for (bool is_back : {false, true}) {
+                const Point &pt = is_back ? lines[pi].points.back()
+                                          : lines[pi].points.front();
+                auto cp = grid.closest_point_signed_distance(pt, search_radius);
+                if (!cp.valid()) continue;
+                const auto &prm = contour_params[cp.contour_idx];
+                double seg_param = prm[cp.start_point_idx]
+                    + cp.t * (prm[cp.start_point_idx + 1] - prm[cp.start_point_idx]);
+                all_eps.push_back({pi, is_back, cp.contour_idx, seg_param, pt});
+            }
+        }
+
+        // --- Step 2: Group by contour, sort CCW ---
+        size_t num_contours = polygons_src.size();
+        BOOST_LOG_TRIVIAL(info) << "connect_infill_wallless: " << n << " polylines, "
+            << all_eps.size() << "/" << (n*2) << " eps on " << num_contours << " contours";
+
+        std::vector<std::vector<size_t>> contour_ep_indices(num_contours);
+        for (size_t i = 0; i < all_eps.size(); ++i)
+            contour_ep_indices[all_eps[i].contour_idx].push_back(i);
+        for (auto &v : contour_ep_indices)
+            std::sort(v.begin(), v.end(),
+                [&all_eps](size_t a, size_t b) { return all_eps[a].param < all_eps[b].param; });
+
+        auto ep_key = [](const EpInfo &ep) -> size_t {
+            return ep.polyline_idx * 2 + (ep.is_back ? 1 : 0);
+        };
+
+        // adj[ep_key] = connected ep_key, or -1
+        std::vector<int> adj(n * 2, -1);
+        size_t total_connections = 0;
+
+        // Global Union-Find for chain membership
+        std::vector<size_t> uf_global(n);
+        std::iota(uf_global.begin(), uf_global.end(), size_t(0));
+        std::function<size_t(size_t)> uf_find = [&](size_t x) -> size_t {
+            while (uf_global[x] != x) { uf_global[x] = uf_global[uf_global[x]]; x = uf_global[x]; }
+            return x;
+        };
+        auto uf_union = [&](size_t a, size_t b) {
+            a = uf_find(a); b = uf_find(b);
+            if (a != b) uf_global[a] = b;
+        };
+
+        // --- Step 3: Per-contour backtracking optimal matching ---
+        for (size_t ci = 0; ci < num_contours; ++ci) {
+            const auto &idx = contour_ep_indices[ci];
+            size_t N = idx.size();
+            if (N < 2) continue;
+
+            // Candidate edges: only adjacent pairs (i, i+1 mod N) on contour cycle.
+            // No self-loops, length ≤ 100mm.
+            struct Edge {
+                size_t ep_a, ep_b;      // indices into all_eps
+                size_t pi_a, pi_b;      // polyline indices
+                size_t ka, kb;          // ep_keys
+                double mm;              // connector length in mm
+            };
+            std::vector<Edge> edges;
+            edges.reserve(N);
+            for (size_t i = 0; i < N; ++i) {
+                size_t j = (i + 1) % N;
+                const EpInfo &ea = all_eps[idx[i]];
+                const EpInfo &eb = all_eps[idx[j]];
+                if (ea.polyline_idx == eb.polyline_idx) continue; // self-loop
+                double mm = unscale<double>((ea.point - eb.point).cast<double>().norm());
+                if (mm > 100.0) continue;  // too long
+                edges.push_back({idx[i], idx[j],
+                                 ea.polyline_idx, eb.polyline_idx,
+                                 ep_key(ea), ep_key(eb), mm});
+            }
+
+            size_t M = edges.size();
+            if (M == 0) continue;
+
+            // Backtracking state (per recursive call)
+            struct BtState {
+                std::vector<size_t> uf;
+                std::vector<bool>   ep_used;
+                double              cost;       // accumulated cost so far (lower=better)
+                std::vector<size_t> selected;   // selected edge indices
+            };
+
+            // Cost of selecting an edge given current state:
+            //   If different chains: saves 1 travel → delta = mm/50 - (1 - mm/100) = 3mm/100 - 1
+            //   If same chain (loop): no travel saved → delta = mm/50 (pure extrusion cost)
+            // We minimize total cost over all selected edges.
+
+            double best_cost = 0.0;  // baseline = no connections (0 savings)
+            std::vector<size_t> best_sel;
+
+            auto bt_find = [](std::vector<size_t> &u, size_t x) -> size_t {
+                while (u[x] != x) { u[x] = u[u[x]]; x = u[x]; }
+                return x;
+            };
+
+            // solve: backtrack over edges[ei..end), skipping edge at skip_idx (-1 = none)
+            std::function<void(size_t, size_t, BtState&)> solve =
+                [&](size_t ei, size_t end, BtState &st) {
+                    if (ei >= end) {
+                        if (st.cost < best_cost) {
+                            best_cost = st.cost;
+                            best_sel  = st.selected;
+                        }
+                        return;
+                    }
+                    // Pruning: if even taking all remaining edges perfectly
+                    // can't beat best_cost, abort. Each edge saves at most 1 move.
+                    double bound = st.cost - (double)((end - ei + 1) / 2);
+                    if (bound >= best_cost) return;
+
+                    // Option A: skip edge ei
+                    solve(ei + 1, end, st);
+
+                    // Option B: take edge ei (if endpoints free)
+                    const Edge &e = edges[ei];
+                    if (!st.ep_used[e.ka] && !st.ep_used[e.kb]) {
+                        size_t ra = bt_find(st.uf, e.pi_a);
+                        size_t rb = bt_find(st.uf, e.pi_b);
+                        bool merges = (ra != rb);
+                        double delta = e.mm / 50.0;
+                        if (merges) delta -= (1.0 - e.mm / 100.0);  // save travel
+
+                        st.ep_used[e.ka] = true;
+                        st.ep_used[e.kb] = true;
+                        size_t old_uf_ra = st.uf[ra];
+                        if (merges) st.uf[ra] = rb;
+                        st.cost += delta;
+                        st.selected.push_back(ei);
+
+                        // Adjacent edges share vertex → must skip ei+1
+                        solve(ei + 2, end, st);
+
+                        st.selected.pop_back();
+                        st.cost -= delta;
+                        if (merges) st.uf[ra] = old_uf_ra;
+                        st.ep_used[e.ka] = false;
+                        st.ep_used[e.kb] = false;
+                    }
+                };
+
+            auto make_state = [&]() -> BtState {
+                BtState st;
+                st.uf = uf_global;
+                st.ep_used.assign(n * 2, false);
+                for (size_t e = 0; e < n * 2; ++e)
+                    if (adj[e] != -1) st.ep_used[e] = true;
+                st.cost = 0.0;
+                return st;
+            };
+
+            // Cycle decomposition: Case A = edges[0..M-1] (last edge excluded from cycle wrap)
+            {
+                BtState st = make_state();
+                solve(0, M, st);
+            }
+            // Case B: force edge[0] on (if beneficial), then solve edges[2..M-1]
+            if (M >= 2) {
+                const Edge &e0 = edges[0];
+                if (!adj[e0.ka] && !adj[e0.kb]) {
+                    size_t ra = uf_find(e0.pi_a), rb = uf_find(e0.pi_b);
+                    bool merges = (ra != rb);
+                    double delta = e0.mm / 50.0;
+                    if (merges) delta -= (1.0 - e0.mm / 100.0);
+                    // Only bother if taking edge 0 could help
+                    if (delta < 0.0 || merges) {
+                        BtState st = make_state();
+                        st.ep_used[e0.ka] = true;
+                        st.ep_used[e0.kb] = true;
+                        if (merges) { size_t r = bt_find(st.uf, e0.pi_a); st.uf[r] = bt_find(st.uf, e0.pi_b); }
+                        st.cost += delta;
+                        st.selected.push_back(0);
+                        solve(2, M, st);
+                    }
+                }
+            }
+
+            // Apply best selection to global adj + uf
+            size_t contour_conn = 0;
+            for (size_t ei : best_sel) {
+                const Edge &e = edges[ei];
+                if (adj[e.ka] != -1 || adj[e.kb] != -1) continue;
+                if (uf_find(e.pi_a) == uf_find(e.pi_b)) continue; // would create loop
+                adj[e.ka] = (int)e.kb;
+                adj[e.kb] = (int)e.ka;
+                uf_union(e.pi_a, e.pi_b);
+                ++total_connections;
+                ++contour_conn;
+            }
+
+            BOOST_LOG_TRIVIAL(info) << "  contour " << ci << ": "
+                << N << " eps, " << M << " valid edges, "
+                << contour_conn << " selected (cost=" << best_cost << ")";
+        }
+
+        BOOST_LOG_TRIVIAL(info) << "connect_infill_wallless: "
+            << total_connections << " connections from " << n << " polylines";
+
+        // --- Step 4: Build chains via adjacency traversal ---
+        std::vector<bool> visited(n, false);
+        Polylines result;
+
+        // Start from unconnected endpoints (= chain ends)
+        for (size_t ep = 0; ep < n * 2; ++ep) {
+            if (adj[ep] != -1) continue;
+            size_t pi = ep / 2;
+            if (visited[pi]) continue;
+
+            Polyline chain;
+            size_t cur_pi = pi;
+            bool enter_back = (ep % 2 != 0);
+
+            while (!visited[cur_pi]) {
+                visited[cur_pi] = true;
+                Polyline pl = std::move(lines[cur_pi]);
+                if (enter_back) pl.reverse();
+                if (chain.empty()) {
+                    chain = std::move(pl);
+                } else {
+                    if (chain.points.back() != pl.points.front())
+                        chain.points.emplace_back(pl.points.front());
+                    chain.points.insert(chain.points.end(),
+                                        pl.points.begin() + 1, pl.points.end());
+                }
+                size_t exit_ep = cur_pi * 2 + (enter_back ? 0 : 1);
+                int next = adj[exit_ep];
+                if (next < 0) break;
+                cur_pi     = (size_t)next / 2;
+                enter_back = (next % 2 != 0);
+            }
+            if (!chain.empty())
+                result.emplace_back(std::move(chain));
+        }
+
+        // Handle closed loops (all endpoints connected)
+        for (size_t pi = 0; pi < n; ++pi) {
+            if (visited[pi]) continue;
+            Polyline chain;
+            size_t cur_pi = pi;
+            bool enter_back = false;
+            while (!visited[cur_pi]) {
+                visited[cur_pi] = true;
+                Polyline pl = std::move(lines[cur_pi]);
+                if (enter_back) pl.reverse();
+                if (chain.empty()) {
+                    chain = std::move(pl);
+                } else {
+                    if (chain.points.back() != pl.points.front())
+                        chain.points.emplace_back(pl.points.front());
+                    chain.points.insert(chain.points.end(),
+                                        pl.points.begin() + 1, pl.points.end());
+                }
+                size_t exit_ep = cur_pi * 2 + (enter_back ? 0 : 1);
+                int next = adj[exit_ep];
+                if (next < 0) break;
+                cur_pi     = (size_t)next / 2;
+                enter_back = (next % 2 != 0);
+            }
+            if (!chain.empty())
+                result.emplace_back(std::move(chain));
+        }
+
+        BOOST_LOG_TRIVIAL(info) << "connect_infill_wallless: "
+            << result.size() << " chains output";
+
+        if (result.size() > 1)
+            result = chain_polylines(std::move(result));
+        append(polylines_out, std::move(result));
+        return;
+    }
+
     auto polygons_src = reserve_vector<const Polygon*>(boundary_src.holes.size() + 1);
     polygons_src.emplace_back(&boundary_src.contour);
     for (const Polygon &polygon : boundary_src.holes)
@@ -1820,12 +2144,19 @@ void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Po
 void Fill::chain_or_connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary, Polylines &polylines_out, const double spacing, const FillParams &params)
 {
     if (!infill_ordered.empty()) {
-        if (params.dont_connect()) {
+        if (params.connect_without_perimeters) {
+            // Wall-less mode: straight-line connectors between adjacent
+            // contour endpoints.  Bypasses anchor logic entirely.
+            connect_infill(std::move(infill_ordered), boundary, polylines_out, spacing, params);
+        } else if (params.dont_connect()) {
+            // No anchors requested — just reorder by nearest-neighbor.
             if (infill_ordered.size() > 1)
                 infill_ordered = chain_polylines(std::move(infill_ordered));
             append(polylines_out, std::move(infill_ordered));
-        } else
+        } else {
+            // Standard mode: connect via boundary-following anchors.
             connect_infill(std::move(infill_ordered), boundary, polylines_out, spacing, params);
+        }
     }
 }
 

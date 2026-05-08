@@ -59,6 +59,10 @@ struct FillParams
     // 1000mm is roughly the maximum length line that fits into a 32bit coord_t.
     float       anchor_length       { 1000.f };
     float       anchor_length_max   { 1000.f };
+    // Prefer direct straight connectors for sparse infill even if there are no perimeters.
+    bool        connect_without_perimeters { false };
+    // Maximum straight connector length in mm for wall-less continuous infill.
+    float       connect_without_perimeters_max_length { 20.f };
 
     // G-code resolution.
     double      resolution          { 0.0125 };
